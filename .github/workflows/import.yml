@@ -1,0 +1,52 @@
+name: Publish staged files to GitLab
+
+# Moves the files of a GitHub release in this repo (stage-<tag>, e.g. the APK
+# signed with the development key) into a GitLab release, then deletes the
+# staging release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: GitLab release tag, e.g. app-v0.1.0-dev.44 (files come from stage-<tag> here)
+        required: true
+      name:
+        description: Release title
+        required: true
+      package:
+        description: Package name in the registry
+        required: true
+        default: ghostwave-app
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STAGE: stage-${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the staged files
+        run: |
+          gh release download "$STAGE" -R "$GITHUB_REPOSITORY" -D staged
+          gh release view "$STAGE" -R "$GITHUB_REPOSITORY" --json body -q .body > notes.md
+          mkdir dist && mv staged/* dist/ && ls -l dist
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+      - uses: ./.github/actions/gitlab-release
+        with:
+          project: notoryx1/ghostwave-app-releases
+          tag: ${{ inputs.tag }}
+          name: ${{ inputs.name }}
+          notes: notes.md
+          token: ${{ secrets.GITLAB_TOKEN }}
+      - uses: ./.github/actions/gitlab-upload
+        with:
+          project: notoryx1/ghostwave-app-releases
+          tag: ${{ inputs.tag }}
+          package: ${{ inputs.package }}
+          files: dist
+          token: ${{ secrets.GITLAB_TOKEN }}
+      - name: Delete the staging release
+        run: gh release delete "$STAGE" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes

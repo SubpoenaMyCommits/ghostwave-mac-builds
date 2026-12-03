@@ -1,0 +1,61 @@
+name: GhostWave app Android
+
+# The arm64 APK from the app/ folder of GitLab Notoryx/GhostWave. It comes out
+# debug-signed: it is re-signed with the GhostWave development key off CI, then
+# published with import.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: GitLab branch, tag or commit (empty = default branch)
+        required: false
+        default: ''
+      build_name:
+        description: Version name, e.g. 0.1.0-dev.44
+        required: true
+      build_number:
+        description: Build number; Android's versionCode is 2000 + this and must beat the installed one
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - id: src
+        uses: ./.github/actions/gitlab-source
+        with:
+          project: Notoryx/GhostWave
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.GITLAB_TOKEN }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.7'
+          cache: true
+      - name: Build
+        working-directory: src/app
+        env:
+          SHA: ${{ steps.src.outputs.sha }}
+          NAME: ${{ inputs.build_name }}
+          NUMBER: ${{ inputs.build_number }}
+        run: |
+          flutter pub get
+          flutter build apk --release --split-per-abi --target-platform android-arm64 \
+            --build-name "$NAME" --build-number "$NUMBER" --dart-define=GW_COMMIT=$SHA
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$GITHUB_WORKSPACE/dist/ghostwave-app-$NAME-unsigned-arm64.apk"
+          echo "Source $SHA, version $NAME, versionCode $((2000 + NUMBER))" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghostwave-apk-unsigned
+          path: dist/
+          retention-days: 7

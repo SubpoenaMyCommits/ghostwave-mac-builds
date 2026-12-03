@@ -1,0 +1,46 @@
+name: Create a GitLab release
+description: Creates a release (and its tag, from the default branch) in a GitLab releases project, unless it exists already.
+inputs:
+  project:
+    description: GitLab releases project path, e.g. group/project-releases
+    required: true
+  tag:
+    description: Release tag, e.g. fw-v0.1.0-dev.17
+    required: true
+  name:
+    description: Release title
+    required: true
+  notes:
+    description: Path to a Markdown file with the release notes
+    required: true
+  token:
+    description: GitLab token with api scope
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GL_TOKEN: ${{ inputs.token }}
+        PROJECT: ${{ inputs.project }}
+        TAG: ${{ inputs.tag }}
+        NAME: ${{ inputs.name }}
+        NOTES: ${{ inputs.notes }}
+      run: |
+        api=https://gitlab.com/api/v4
+        pid=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$PROJECT")
+        code=$(curl -s -o /dev/null -w '%{http_code}' -H "PRIVATE-TOKEN: $GL_TOKEN" "$api/projects/$pid/releases/$TAG")
+        if [ "$code" = "200" ]; then
+          echo "Release $TAG already exists" >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+        branch=$(curl -sf -H "PRIVATE-TOKEN: $GL_TOKEN" "$api/projects/$pid" | python3 -c "import json,sys;print(json.load(sys.stdin)['default_branch'])")
+        python3 - "$TAG" "$NAME" "$NOTES" "$branch" > release.json <<'PY'
+        import json, sys
+        tag, name, notes, ref = sys.argv[1:]
+        print(json.dumps({'tag_name': tag, 'name': name, 'ref': ref, 'description': open(notes).read()}))
+        PY
+        curl --fail --silent --show-error -H "PRIVATE-TOKEN: $GL_TOKEN" -H 'Content-Type: application/json' \
+          --data @release.json "$api/projects/$pid/releases" > /dev/null
+        rm release.json
+        echo "Created release https://gitlab.com/$PROJECT/-/releases/$TAG" >> "$GITHUB_STEP_SUMMARY"

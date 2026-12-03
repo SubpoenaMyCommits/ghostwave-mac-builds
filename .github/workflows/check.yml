@@ -1,0 +1,53 @@
+name: GhostWave check
+
+# Analyze and test the app, and run the firmware host tests, for any branch
+# or commit of GitLab Notoryx/GhostWave (GitLab CI has no minutes left).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: GitLab branch, tag or commit
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/gitlab-source
+        with:
+          project: Notoryx/GhostWave
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.GITLAB_TOKEN }}
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.7'
+          cache: true
+      - name: Analyze and test
+        working-directory: src/app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/gitlab-source
+        with:
+          project: Notoryx/GhostWave
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.GITLAB_TOKEN }}
+      - name: Host tests
+        working-directory: src/firmware
+        run: |
+          cmake -S . -B build -DGHOSTWAVE_BUILD_VIRT=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure

@@ -1,0 +1,70 @@
+name: GhostWave app macOS
+
+# GhostWave.app from the app/ folder of GitLab Notoryx/GhostWave.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: GitLab branch, tag or commit (empty = default branch)
+        required: false
+        default: ''
+      tag:
+        description: Release tag to attach the zip to on GitLab, e.g. app-v0.1.0-dev.45 (empty = build only)
+        required: false
+        default: ''
+      build_name:
+        description: Version name the app reports (empty = taken from the tag, else 0.1.0-dev)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - id: src
+        uses: ./.github/actions/gitlab-source
+        with:
+          project: Notoryx/GhostWave
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.GITLAB_TOKEN }}
+      - name: Version name
+        env:
+          TAG: ${{ inputs.tag }}
+          NAME: ${{ inputs.build_name }}
+        run: |
+          if [ -z "$NAME" ] && [ -n "$TAG" ]; then NAME=${TAG#app-v}; NAME=${NAME#v}; fi
+          echo "BUILD_NAME=${NAME:-0.1.0-dev}" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.7'
+          cache: true
+      - name: Build
+        working-directory: src/app
+        env:
+          SHA: ${{ steps.src.outputs.sha }}
+        run: |
+          flutter pub get
+          flutter build macos --release --build-name "$BUILD_NAME" --build-number "$GITHUB_RUN_NUMBER" --dart-define=GW_COMMIT=$SHA
+      - name: Zip and checksum the app
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent src/app/build/macos/Build/Products/Release/GhostWave.app "dist/ghostwave-$BUILD_NAME-macos.zip"
+          cd dist && shasum -a 256 *.zip > SHA256SUMS-macos.txt && cat SHA256SUMS-macos.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghostwave-macos
+          path: dist/
+          retention-days: 30
+      - uses: ./.github/actions/gitlab-upload
+        with:
+          project: notoryx1/ghostwave-app-releases
+          tag: ${{ inputs.tag }}
+          package: ghostwave-macos
+          files: dist
+          token: ${{ secrets.GITLAB_TOKEN }}

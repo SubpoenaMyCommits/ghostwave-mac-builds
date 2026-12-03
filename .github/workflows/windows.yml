@@ -1,0 +1,84 @@
+name: GhostWave app Windows
+
+# The x64 Windows build from the app/ folder of GitLab Notoryx/GhostWave.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: GitLab branch, tag or commit (empty = default branch)
+        required: false
+        default: ''
+      tag:
+        description: Release tag to attach the zip to on GitLab, e.g. app-v0.1.0-dev.45 (empty = upload as build-N only)
+        required: false
+        default: ''
+      build_name:
+        description: Version name the app reports (empty = taken from the tag, else 0.1.0-dev)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - id: src
+        uses: ./.github/actions/gitlab-source
+        with:
+          project: Notoryx/GhostWave
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.GITLAB_TOKEN }}
+      - name: Version name
+        env:
+          TAG: ${{ inputs.tag }}
+          NAME: ${{ inputs.build_name }}
+        run: |
+          if [ -z "$NAME" ] && [ -n "$TAG" ]; then NAME=${TAG#app-v}; NAME=${NAME#v}; fi
+          echo "BUILD_NAME=${NAME:-0.1.0-dev}" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.7'
+          cache: true
+      - name: Build
+        working-directory: src/app
+        env:
+          SHA: ${{ steps.src.outputs.sha }}
+        run: |
+          flutter pub get
+          flutter build windows --release --build-name "$BUILD_NAME" --build-number "$GITHUB_RUN_NUMBER" --dart-define=GW_COMMIT=$SHA
+      - name: Zip the app folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path src/app/build/windows/x64/runner/Release/* -DestinationPath "dist/ghostwave-$env:BUILD_NAME-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghostwave-windows
+          path: dist/
+          retention-days: 7
+
+  upload:
+    needs: windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ghostwave-windows
+          path: dist
+      - run: cd dist && sha256sum *.zip > SHA256SUMS-windows.txt && cat SHA256SUMS-windows.txt
+      - uses: ./.github/actions/gitlab-upload
+        with:
+          project: notoryx1/ghostwave-app-releases
+          tag: ${{ inputs.tag }}
+          package: ghostwave-windows
+          files: dist
+          token: ${{ secrets.GITLAB_TOKEN }}

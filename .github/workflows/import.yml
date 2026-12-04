@@ -49,4 +49,4 @@ jobs:
           files: dist
           token: ${{ secrets.GITLAB_TOKEN }}
       - name: Delete the staging release
-        run: gh release delete "$STAGE" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
+        run: gh release delete "$STAGE" -R "$GITHUB_REPOSITORY" --yes
